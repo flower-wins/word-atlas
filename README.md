@@ -9,7 +9,7 @@
 
 7,298 个雅思词条 · 原创插画 · 英美发音 · FSRS 间隔复习
 
-[**立即体验 ↗**](https://0xlei.tech/words/)　 /　 [48 秒介绍](docs/assets/launch.mp4)　 /　 [下载词库](data/)　 /　 [繁體中文](README.zh-TW.md)　 /　 [English](README.en.md)　 /　 [日本語](README.ja.md)　 /　 [한국어](README.ko.md)
+[**Cloudflare Pages 一键部署**](#cloudflare-pages-一键部署)　 /　 [原版体验 ↗](https://0xlei.tech/words/)　 /　 [48 秒介绍](docs/assets/launch.mp4)　 /　 [下载词库](data/)　 /　 [繁體中文](README.zh-TW.md)　 /　 [English](README.en.md)　 /　 [日本語](README.ja.md)　 /　 [한국어](README.ko.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/designfuchen/word-atlas/check.yml?branch=main&label=CI&style=flat-square)](https://github.com/designfuchen/word-atlas/actions/workflows/check.yml)
 [![Code: MIT](https://img.shields.io/badge/Code-MIT-17283B?style=flat-square)](LICENSE)
@@ -34,7 +34,168 @@
 
 > **版本说明**：这个仓库提供词光的开源基础版及配套数据集。在线网站独立迭代，功能与仓库可能不同；仓库里的代码和内容分别遵循下方的 MIT / CC BY 4.0 授权。
 
-[产品预览](#产品预览) · [学习方式](#学习方式) · [本地运行](#本地运行) · [开放数据](#开放数据) · [社区生态](#社区生态) · [参与贡献](#参与贡献)
+[Cloudflare Pages + KV](#cloudflare-pages-一键部署) · [VPS 部署](#vps-部署) · [Docker Compose](#docker-compose-部署) · [同步上游](#同步上游与自动更新) · [本地运行](#本地运行) · [产品预览](#产品预览) · [开放数据](#开放数据) · [English](README.en.md)
+
+## Cloudflare Pages 一键部署
+
+本 fork（[flower-wins/word-atlas](https://github.com/flower-wins/word-atlas)）支持 Cloudflare Pages 的 GitHub 原生集成与 Workers KV。部署可在免费额度内完成，只需自己的 GitHub fork 和 Cloudflare 账户，无需 R2、API Token、手动上传媒体或购买域名。自建网页保留原版完整词库、插画、英美发音、复习及离线缓存。
+
+### 1. Fork 并创建 KV 命名空间
+
+1. 打开 [本仓库](https://github.com/flower-wins/word-atlas)，点击 **Fork** 创建自己的 GitHub 副本；仓库所有者可以直接使用 `flower-wins/word-atlas`。
+2. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/)，进入 **Storage & databases → KV**，创建一个 KV 命名空间，名称例如 `word-atlas-media`。
+3. 确认账户尚有足够的 KV 存储额度。当前完整媒体约 620 MiB，免费账户的 KV 存储总额度是 1 GB，并有每日操作数限制。资源也包含在 Pages 静态部署中，KV 用量暂时超限时仍可通过 Pages 提供媒体。
+
+### 2. 连接 GitHub 仓库
+
+1. 在 Dashboard 打开 **Workers & Pages → Create application → Pages → Import an existing Git repository**。
+2. 授权 GitHub，选择第 1 步中自己的 fork，仓库所有者选择 `flower-wins/word-atlas`。
+3. 按下表填写构建配置。
+
+| 配置项 | 值 |
+| --- | --- |
+| Project name | `word-atlas` 或任意可用名称 |
+| Production branch | `main` |
+| Framework preset | Vite |
+| Build command | `npm run build:pages` |
+| Build output directory | `dist` |
+| Root directory | 留空 |
+
+4. 点击 **Save and Deploy**。无需填写环境变量，Node.js 版本由 `.node-version` 指定为 22。务必填写构建命令和输出目录。
+5. 在项目的 **Settings → Build → Branch control** 确认生产分支为 `main`，启用自动生产部署。
+
+### 3. 绑定 KV 并重试部署
+
+在 Pages 项目的 **Settings → Bindings → Add → KV namespace** 填写以下内容并保存。绑定通过 Dashboard 管理，仓库无需包含账户专属的 KV ID。
+
+| 配置项 | 值 |
+| --- | --- |
+| Environment | Production |
+| Variable name | `ATLAS_KV` |
+| KV namespace | 选择 `word-atlas-media` 或第 1 步创建的命名空间 |
+
+返回 **Deployments**，重新部署最新的生产提交，使绑定生效。使用 Dashboard 显示的 `*.pages.dev` 地址访问网站。需要自定义域名时，在 Pages 的 **Custom domains** 添加域名并按界面配置 DNS。
+
+### 4. 自动分包与 KV 更新机制
+
+- 每次 `npm run build:pages` 都会检查完整词库，并按文件路径哈希在 512 个固定分组重新打包，生成媒体位置索引。较大的分组会继续分包，单包上限 16 MiB，满足 Pages 的免费单文件限制。
+- 静态 Pages 包使用内容哈希命名。KV 使用固定分组键和包版本元数据，更新时替换同一键的旧内容，避免每次部署累积一套完整媒体。已不使用的额外分包键会在写入后的 30 天到期。
+- 初次访问媒体时从 Pages 读取并通过 `ATLAS_KV` 写入；内容相同的后续访问直接读取 KV。遇到旧版本、绑定缺失、读取或写入额度暂时耗尽时，自动使用当前部署的 Pages 资源。预览分支只读取，不写入共享 KV。
+- 版本校验确保旧 KV 数据不会导致新版本显示错误图片或音频。所有媒体原有 URL 保持可用，包括音频分段读取。
+
+### 5. 验证和排错
+
+- 部署成功后使用 Dashboard 显示的 `*.pages.dev` 地址访问网站。在词汇图鉴中打开 `abandon`，检查图片、英音、美音和复习功能。
+- 用浏览器打开 `/atlas/index.json`、`/atlas/img/abandon.webp`、`/atlas/audio/uk/abandon.mp3`，确认返回词库数据、图片和音频。
+- 在浏览器开发者工具的 Network 中检查图片或音频 GET 请求，响应头 `X-Atlas-Media-Source` 为 `pages` 表示使用静态包，为 `kv` 表示命中 KV。KV 初始为空是正常现象。首次访问以及 KV 的全球传播可能需要短暂时间。
+- 如果日志显示 `No build command specified`、找不到媒体索引或超出 20,000 文件限制，检查是否确实使用 `npm run build:pages`，输出目录是否为 `dist`。
+- 若长期只有 `pages` 响应，检查生产环境的 `ATLAS_KV` 绑定、命名空间及使用量，保存后重新部署。
+- 学习记录保存在浏览器本地，迁移域名前请导出备份。
+
+参考：[Pages Git 集成](https://developers.cloudflare.com/pages/get-started/git-integration/) · [KV 免费额度](https://developers.cloudflare.com/kv/platform/limits/) · [Pages KV 绑定](https://developers.cloudflare.com/pages/functions/bindings/#kv-namespaces)
+
+## VPS 部署
+
+适用于 Debian/Ubuntu VPS。网站是静态应用，服务器运行 Nginx 即可。个人使用建议预留 2 GB 内存及至少 5 GB 磁盘用于下载、构建和运行。
+
+### 1. 安装依赖
+
+登录 VPS 的 SSH 终端，执行：
+
+```bash
+sudo apt update
+sudo apt install -y git curl rsync nginx
+```
+
+如果还没有 Node.js 22，可以在用户主目录通过 nvm 安装：
+
+```bash
+cd "$HOME"
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh -o /tmp/nvm-install.sh
+bash /tmp/nvm-install.sh
+export NVM_DIR="$HOME/.nvm"
+. "$NVM_DIR/nvm.sh"
+nvm install 22
+node -v
+npm -v
+```
+
+Node.js 22 已安装时可以直接继续。参考 [nvm 官方说明](https://github.com/nvm-sh/nvm)。
+
+### 2. 下载并构建完整网站
+
+```bash
+git clone --depth 1 https://github.com/flower-wins/word-atlas.git
+cd word-atlas
+npm ci
+npm run build
+```
+
+VPS 和 Docker 使用原版静态构建 `npm run build`，完整的媒体位于 `dist/atlas/`。无需设置 KV、R2 或数据库。
+
+### 3. 发布到 Nginx
+
+在项目目录中执行：
+
+```bash
+sudo mkdir -p /var/www/word-atlas
+sudo rsync -a dist/ /var/www/word-atlas/
+sudo cp LICENSE CONTENT_LICENSE.md /var/www/word-atlas/
+sudo cp deploy/nginx.conf /etc/nginx/sites-available/word-atlas
+sudo nano /etc/nginx/sites-available/word-atlas
+```
+
+将 `server_name _;` 改为实际域名（例如 `words.example.com`）或 VPS 的公网 IP。将域名 A/AAAA 记录指向服务器，并确认防火墙允许 TCP 80 和 443。保存配置后执行：
+
+```bash
+sudo ln -s /etc/nginx/sites-available/word-atlas /etc/nginx/sites-enabled/word-atlas
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+浏览器访问配置的域名或 IP，检查首页、插画和发音。若使用域名并希望启用 HTTPS，可在 Debian/Ubuntu 上安装 Certbot，然后将示例域名换成自己的域名：
+
+```bash
+sudo apt install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d words.example.com
+```
+
+HTTPS 可启用手机的 Service Worker 离线功能。以后更新站点时回到仓库目录，先同步自己的 fork，然后执行 `git pull --ff-only origin main`、`npm ci`、`npm run build` 和 `sudo rsync -a dist/ /var/www/word-atlas/`。
+
+## Docker Compose 部署
+
+需要服务器已安装 [Docker Engine 与 Compose 插件](https://docs.docker.com/engine/install/)。用 `docker compose version` 验证后运行：
+
+```bash
+git clone --depth 1 https://github.com/flower-wins/word-atlas.git
+cd word-atlas
+docker compose up -d --build
+docker compose ps
+```
+
+打开 `http://服务器IP:5188`，或在本机打开 `http://localhost:5188`。`Dockerfile` 自动构建完整静态网站，运行容器使用 Nginx，无需安装宿主机 Node.js 或配置云端存储。
+
+如果 5188 已被占用，在项目目录创建 `.env` 文件，填写 `WORD_ATLAS_PORT=8080`，然后再次运行 `docker compose up -d --build`。反向代理可指向宿主机 `http://127.0.0.1:5188`（或调整后的端口），并启用 HTTPS。
+
+| 操作 | 命令 |
+| --- | --- |
+| 查看日志 | `docker compose logs -f` |
+| 查看状态 | `docker compose ps` |
+| 停止服务 | `docker compose stop` |
+| 更新镜像 | `git pull --ff-only origin main` 后运行 `docker compose up -d --build` |
+
+## 同步上游与自动更新
+
+1. 打开自己的 fork，在 GitHub 仓库首页选择 **Sync fork → Update branch**，同步原作者的最新提交。
+2. 如果 GitHub 提示合并冲突，创建同步 PR 并保留本项目的 KV 构建脚本、Pages Functions、Docker 配置及部署说明，解决冲突后合并。使用强制覆盖会丢失 fork 的部署改造，正常情况下应使用合并。
+3. 更新进入 fork 的 `main` 后，Cloudflare Pages 的原生 Git 集成自动构建并部署，自动生成新包、更新媒体索引，通过固定 KV 键按需替换更新的资源。
+4. VPS 或 Docker 使用前述更新命令部署已同步的 fork 版本。
+
+参考：[GitHub 同步 fork 官方说明](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/syncing-a-fork)。
+
+## English — Deployment overview
+
+This fork supports Cloudflare Pages with Workers KV, a conventional VPS with Nginx, and Docker Compose. For Pages, create a KV namespace, import your fork in the Cloudflare Dashboard, set the build command to `npm run build:pages`, output directory to `dist`, and production branch to `main`. Bind the namespace as `ATLAS_KV` under Settings → Bindings and redeploy. No API credentials are required. Builds regenerate media packs, while stable KV keys and expiration prevent obsolete packs from accumulating. On a VPS, use `npm ci` and `npm run build`, then serve `dist/` via the supplied Nginx configuration. For Docker, run `docker compose up -d --build` from the cloned repository and open port 5188. Sync your fork on GitHub to receive upstream updates; Pages automatically deploys changes to `main`. See [full English deployment instructions](README.en.md#cloudflare-pages-deployment).
 
 ## 产品预览
 
@@ -114,7 +275,7 @@
 需要 **Node.js 20+** 和 npm。仓库含完整图片与录音，首次下载可能较久。
 
 ```bash
-git clone --depth 1 https://github.com/designfuchen/word-atlas.git
+git clone --depth 1 https://github.com/flower-wins/word-atlas.git
 cd word-atlas
 npm ci
 npm run dev

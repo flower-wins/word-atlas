@@ -1,0 +1,6 @@
+services:
+  word-atlas:
+    build: .
+    ports:
+      - "${WORD_ATLAS_PORT:-5188}:80"
+    restart: unless-stopped

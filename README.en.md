@@ -10,7 +10,7 @@
 
 7,298 IELTS words · Original illustrations · UK & US audio · Spaced repetition
 
-[**Try Word Atlas ↗**](https://0xlei.tech/words/)　 /　 [48-second film](docs/assets/launch.mp4)　 /　 [Get the dataset](data/)　 /　 [简体中文](README.md)　 /　 [繁體中文](README.zh-TW.md)　 /　 [日本語](README.ja.md)　 /　 [한국어](README.ko.md)
+[**Cloudflare Pages deployment**](#cloudflare-pages-deployment)　 /　 [Try the original Word Atlas ↗](https://0xlei.tech/words/)　 /　 [48-second film](docs/assets/launch.mp4)　 /　 [Get the dataset](data/)　 /　 [简体中文](README.md)　 /　 [繁體中文](README.zh-TW.md)　 /　 [日本語](README.ja.md)　 /　 [한국어](README.ko.md)
 
 [![CI](https://img.shields.io/github/actions/workflow/status/designfuchen/word-atlas/check.yml?branch=main&label=CI&style=flat-square)](https://github.com/designfuchen/word-atlas/actions/workflows/check.yml)
 [![Code: MIT](https://img.shields.io/badge/Code-MIT-17283B?style=flat-square)](LICENSE)
@@ -43,7 +43,122 @@ Word Atlas is an illustrated IELTS vocabulary app for Chinese-speaking learners.
 
 > **Version scope:** This repository contains the open-source foundation of Word Atlas and its dataset. The hosted website evolves separately and may have different features. The code and dataset here remain available under their respective MIT and CC BY 4.0 licenses.
 
-[Preview](#preview) · [Learning loop](#learning-loop) · [Quick start](#quick-start) · [Open dataset](#open-dataset) · [Community showcase](#community-showcase) · [Contributing](#contributing)
+[Cloudflare Pages + KV](#cloudflare-pages-deployment) · [VPS](#vps-deployment) · [Docker Compose](#docker-compose-deployment) · [Upstream updates](#upstream-sync-and-updates) · [Quick start](#quick-start) · [Preview](#preview) · [Open dataset](#open-dataset)
+
+## Cloudflare Pages deployment
+
+This fork ([flower-wins/word-atlas](https://github.com/flower-wins/word-atlas)) supports Cloudflare Pages GitHub integration with Workers KV. Pages serves the site, dataset JSON, service worker and immutable media packs. Pages Functions populate KV on demand and serve the original `/atlas/` media URLs. No R2 subscription, API token, account ID, domain purchase or manual media upload is necessary.
+
+1. Fork this repository to your GitHub account, or use `flower-wins/word-atlas` directly if you own it.
+2. Open the [Cloudflare Dashboard](https://dash.cloudflare.com/), select **Storage & databases → KV**, and create a namespace named `word-atlas-media` (or another name). The current complete media collection is about 620 MiB; verify that the account has sufficient free KV storage.
+3. Open **Workers & Pages → Create application → Pages → Import an existing Git repository**. Authorize GitHub, select your fork, and configure the build.
+
+| Setting | Value |
+| --- | --- |
+| Project name | `word-atlas` or another available name |
+| Production branch | `main` |
+| Framework preset | Vite |
+| Build command | `npm run build:pages` |
+| Build output directory | `dist` |
+| Root directory | Leave blank |
+
+4. Save and deploy. No required environment variables. Node.js 22 is selected by `.node-version`. Enter both the build command and output directory.
+5. Under **Settings → Build → Branch control**, enable automatic production deployments from `main`.
+6. Under **Settings → Bindings → Add → KV namespace** in the production environment, set the variable name to `ATLAS_KV` and select your namespace. Save and redeploy the latest production commit. Use the Pages URL shown on the Dashboard, or add a custom domain under **Custom domains**.
+
+The build validates the dataset and groups media by filename hash into 512 stable groups, splitting any groups into packs at most 16 MiB each. Pages assets use content-addressed paths; KV uses stable group keys and pack-version metadata. When media changes, the affected KV keys are replaced on demand, so each deployment does not accumulate an entire obsolete copy. Unused overflow keys expire 30 days after their last write. A KV miss, stale value, missing binding or quota error falls back to the current deployment's Pages pack. Preview builds do not write to the shared KV namespace. Media retains its original URL and byte-range support.
+
+### Verification and troubleshooting
+
+- Open the Pages URL shown in the Dashboard and verify the word `abandon`, its illustration, UK and US audio, and learning exercises.
+- Check `/atlas/index.json`, `/atlas/img/abandon.webp`, and `/atlas/audio/uk/abandon.mp3` directly.
+- A media GET response includes `X-Atlas-Media-Source: pages` or `kv`. An empty namespace immediately after deployment is expected. Opening word cards progressively populates it; worldwide KV propagation can take a short time.
+- If the media index is missing or the build exceeds Pages' file limit, check that the build command is `npm run build:pages` and the output directory is `dist`.
+- If media continually falls back to Pages, check the production `ATLAS_KV` binding and the namespace's quota, then redeploy after any binding changes. Export learning progress before changing domain names.
+
+References: [Pages Git integration](https://developers.cloudflare.com/pages/get-started/git-integration/), [KV limits](https://developers.cloudflare.com/kv/platform/limits/), [Pages KV bindings](https://developers.cloudflare.com/pages/functions/bindings/#kv-namespaces).
+
+## VPS deployment
+
+The application is static and can be served by Nginx on Debian or Ubuntu. Node.js 22, Git, npm and sufficient disk space are required for the build. A 2 GB RAM and 5 GB available disk configuration is a practical starting point for personal use.
+
+Install server packages:
+
+```bash
+sudo apt update
+sudo apt install -y git curl rsync nginx
+```
+
+If Node.js 22 is unavailable, install it with [nvm](https://github.com/nvm-sh/nvm) from your home directory:
+
+```bash
+cd "$HOME"
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh -o /tmp/nvm-install.sh
+bash /tmp/nvm-install.sh
+export NVM_DIR="$HOME/.nvm"
+. "$NVM_DIR/nvm.sh"
+nvm install 22
+node -v
+npm -v
+```
+
+Clone the fork and build the full static site:
+
+```bash
+git clone --depth 1 https://github.com/flower-wins/word-atlas.git
+cd word-atlas
+npm ci
+npm run build
+```
+
+Publish it with Nginx. The regular build includes the complete media collection in `dist/atlas/`; no KV or R2 configuration is needed.
+
+```bash
+sudo mkdir -p /var/www/word-atlas
+sudo rsync -a dist/ /var/www/word-atlas/
+sudo cp LICENSE CONTENT_LICENSE.md /var/www/word-atlas/
+sudo cp deploy/nginx.conf /etc/nginx/sites-available/word-atlas
+sudo nano /etc/nginx/sites-available/word-atlas
+```
+
+Replace `server_name _;` with your domain or the VPS public IP. Configure the domain's A/AAAA records and allow TCP ports 80 and 443 in your firewall. Save the file, then run:
+
+```bash
+sudo ln -s /etc/nginx/sites-available/word-atlas /etc/nginx/sites-enabled/word-atlas
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+Open the configured domain or IP in a browser and check word cards and pronunciation. For a domain, enable HTTPS on Debian/Ubuntu with Certbot (replace the example domain):
+
+```bash
+sudo apt install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d words.example.com
+```
+
+HTTPS enables Service Worker offline functionality on remote devices. To update, sync the fork, run `git pull --ff-only origin main`, `npm ci`, `npm run build` and `sudo rsync -a dist/ /var/www/word-atlas/` in the repository.
+
+## Docker Compose deployment
+
+Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/) and confirm `docker compose version` is available. Run:
+
+```bash
+git clone --depth 1 https://github.com/flower-wins/word-atlas.git
+cd word-atlas
+docker compose up -d --build
+docker compose ps
+```
+
+Open `http://SERVER_IP:5188`, or `http://localhost:5188` on your own computer. The multi-stage Dockerfile builds the full static site and serves it using Nginx, requiring no host Node.js or cloud storage. To change the published port, create a local `.env` file containing `WORD_ATLAS_PORT=8080` and rerun `docker compose up -d --build`. A host reverse proxy can target `http://127.0.0.1:5188`; enable HTTPS for offline support. Use `docker compose logs -f` for logs and `docker compose stop` to stop the service.
+
+## Upstream sync and updates
+
+1. In your GitHub fork, choose **Sync fork → Update branch** to merge upstream changes.
+2. If GitHub reports conflicts, create a sync pull request, resolve conflicts while preserving the KV build, Pages Functions, Docker configuration and deployment documentation, then merge. A normal merge retains your fork's adaptations.
+3. Once changes reach `main`, Cloudflare's native Git integration automatically builds and deploys new packs. KV replaces affected slots on demand.
+4. For VPS or Docker, run `git pull --ff-only origin main` in the cloned fork. Rebuild and copy the VPS output as described above, or run `docker compose up -d --build` to update the container.
+
+Reference: [GitHub's fork syncing guide](https://docs.github.com/en/pull-requests/how-tos/work-with-forks/syncing-a-fork).
 
 ## Preview
 
@@ -95,7 +210,7 @@ Listen to a sample: **abandon** — [UK](https://0xlei.tech/words/atlas/audio/uk
 Requires **Node.js 20+** and npm. This repository includes the full image and audio collection, so the initial download can take time.
 
 ```bash
-git clone --depth 1 https://github.com/designfuchen/word-atlas.git
+git clone --depth 1 https://github.com/flower-wins/word-atlas.git
 cd word-atlas
 npm ci
 npm run dev

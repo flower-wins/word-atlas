@@ -1,0 +1,16 @@
+.git
+.github
+.local
+.env
+.env.*
+.dev.vars*
+.pages-generated
+.wrangler
+node_modules
+dist
+output
+docs
+data
+e2e
+*.zip
+*.tsbuildinfo
