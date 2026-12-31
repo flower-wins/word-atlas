@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "esbuild";
 
 const MEDIA_DIRS = ["img", "thumb", "audio"];
 const PACK_PREFIX = "word-atlas-packs/v1/";
@@ -90,21 +91,39 @@ export async function packMedia(root, output) {
   return { packs, packKeys, packSizes, entries, bytes };
 }
 
-export async function preparePages(dist, generated) {
+export async function preparePages(dist) {
   const atlas = join(dist, "atlas");
   const result = await packMedia(atlas, dist);
 
-  // Publish the index only after every referenced Pages pack has been written.
-  await mkdir(generated, { recursive: true });
-  const source = `export const packs = ${JSON.stringify(result.packs)};\nexport const packKeys = ${JSON.stringify(result.packKeys)};\nexport const packSizes = ${JSON.stringify(result.packSizes)};\nexport const entries = ${JSON.stringify(result.entries)};\n`;
+  // Produce a self-contained Pages Advanced Mode Worker. The deploy step
+  // receives only dist/ and never needs to resolve a generated source file.
+  const { packs, packKeys, packSizes, entries } = result;
+  const source = JSON.stringify({ packs, packKeys, packSizes, entries });
   const buildTime = Date.now();
   const writeEnabled =
     !process.env.CF_PAGES_BRANCH || process.env.CF_PAGES_BRANCH === "main";
-  await writeFile(
-    join(generated, "media-index.mjs"),
-    `${source}export const buildTime = ${buildTime};\nexport const writeEnabled = ${writeEnabled};\n`,
-    "utf8",
-  );
+  const manifest = {
+    packs,
+    packKeys,
+    packSizes,
+    entries,
+    buildTime,
+    writeEnabled,
+  };
+  await build({
+    stdin: {
+      contents: `import { createWorker } from "./pages-worker.mjs";\nexport default createWorker(${JSON.stringify(manifest)});`,
+      resolveDir: fileURLToPath(new URL(".", import.meta.url)),
+      sourcefile: "pages-worker-entry.mjs",
+      loader: "js",
+    },
+    outfile: join(dist, "_worker.js"),
+    bundle: true,
+    minify: true,
+    target: "es2022",
+    platform: "browser",
+    format: "esm",
+  });
 
   // Keep dataset JSON, app assets and service worker on Pages. Only requests
   // for large media should invoke a Pages Function and use its request quota.
@@ -140,10 +159,9 @@ export async function preparePages(dist, generated) {
 }
 
 async function main() {
-  const result = await preparePages(
-    resolve("dist"),
-    resolve(".pages-generated"),
-  );
+  if (process.argv.includes("--auto") && process.env.CF_PAGES !== "1") return;
+  await import("./check-atlas.mjs");
+  const result = await preparePages(resolve("dist"));
   console.log(
     `Pages media: ${Object.keys(result.entries).length} files, ${(result.bytes / 1048576).toFixed(1)} MiB, ${result.packs.length} static packs. KV will be populated on demand through ATLAS_KV.`,
   );

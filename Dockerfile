@@ -6,7 +6,7 @@ COPY index.html tsconfig.json vite.config.ts ./
 COPY src/ ./src/
 COPY public/ ./public/
 COPY LICENSE CONTENT_LICENSE.md ./
-RUN npm run build
+RUN npm run build:static
 
 FROM nginx:stable-alpine
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

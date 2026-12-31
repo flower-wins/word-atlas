@@ -57,11 +57,11 @@
 | Project name | `word-atlas` 或任意可用名称 |
 | Production branch | `main` |
 | Framework preset | Vite |
-| Build command | `npm run build:pages` |
+| Build command | `npm run build`（Vite 默认） |
 | Build output directory | `dist` |
 | Root directory | 留空 |
 
-4. 点击 **Save and Deploy**。无需填写环境变量，Node.js 版本由 `.node-version` 指定为 22。务必填写构建命令和输出目录。
+4. 选择 Vite 预设后，默认构建命令 `npm run build` 和输出目录 `dist` 即可使用。Cloudflare Pages 会自动设置 `CF_PAGES=1`，构建脚本据此完成分包并生成自包含的 `dist/_worker.js`。无需手动设置环境变量，Node.js 版本由 `.node-version` 指定为 22。点击 **Save and Deploy**。
 5. 在项目的 **Settings → Build → Branch control** 确认生产分支为 `main`，启用自动生产部署。
 
 ### 3. 绑定 KV 并重试部署
@@ -78,7 +78,7 @@
 
 ### 4. 自动分包与 KV 更新机制
 
-- 每次 `npm run build:pages` 都会检查完整词库，并按文件路径哈希在 512 个固定分组重新打包，生成媒体位置索引。较大的分组会继续分包，单包上限 16 MiB，满足 Pages 的免费单文件限制。
+- 每次 Pages 默认 `npm run build` 都会检查完整词库，并按文件路径哈希在 512 个固定分组重新打包，生成媒体位置索引和自包含的 Pages Functions 入口 `dist/_worker.js`。较大的分组会继续分包，单包上限 16 MiB，满足 Pages 的免费单文件限制。原有 `npm run build:pages` 仍可用。
 - 静态 Pages 包使用内容哈希命名。KV 使用固定分组键和包版本元数据，更新时替换同一键的旧内容，避免每次部署累积一套完整媒体。已不使用的额外分包键会在写入后的 30 天到期。
 - 初次访问媒体时从 Pages 读取并通过 `ATLAS_KV` 写入；内容相同的后续访问直接读取 KV。遇到旧版本、绑定缺失、读取或写入额度暂时耗尽时，自动使用当前部署的 Pages 资源。预览分支只读取，不写入共享 KV。
 - 版本校验确保旧 KV 数据不会导致新版本显示错误图片或音频。所有媒体原有 URL 保持可用，包括音频分段读取。
@@ -88,7 +88,7 @@
 - 部署成功后使用 Dashboard 显示的 `*.pages.dev` 地址访问网站。在词汇图鉴中打开 `abandon`，检查图片、英音、美音和复习功能。
 - 用浏览器打开 `/atlas/index.json`、`/atlas/img/abandon.webp`、`/atlas/audio/uk/abandon.mp3`，确认返回词库数据、图片和音频。
 - 在浏览器开发者工具的 Network 中检查图片或音频 GET 请求，响应头 `X-Atlas-Media-Source` 为 `pages` 表示使用静态包，为 `kv` 表示命中 KV。KV 初始为空是正常现象。首次访问以及 KV 的全球传播可能需要短暂时间。
-- 如果日志显示 `No build command specified`、找不到媒体索引或超出 20,000 文件限制，检查是否确实使用 `npm run build:pages`，输出目录是否为 `dist`。
+- 若日志显示 `No build command specified`，在 Pages 构建设置中选择 Vite 预设，确认 `npm run build` 和 `dist`。成功构建会输出 `Pages media:` 分包统计。若仍出现 `media-index.mjs` 缺失，检查部署是否使用了当前最新提交，旧版依赖单独生成的索引文件。
 - 若长期只有 `pages` 响应，检查生产环境的 `ATLAS_KV` 绑定、命名空间及使用量，保存后重新部署。
 - 学习记录保存在浏览器本地，迁移域名前请导出备份。
 
@@ -195,7 +195,7 @@ docker compose ps
 
 ## English — Deployment overview
 
-This fork supports Cloudflare Pages with Workers KV, a conventional VPS with Nginx, and Docker Compose. For Pages, create a KV namespace, import your fork in the Cloudflare Dashboard, set the build command to `npm run build:pages`, output directory to `dist`, and production branch to `main`. Bind the namespace as `ATLAS_KV` under Settings → Bindings and redeploy. No API credentials are required. Builds regenerate media packs, while stable KV keys and expiration prevent obsolete packs from accumulating. On a VPS, use `npm ci` and `npm run build`, then serve `dist/` via the supplied Nginx configuration. For Docker, run `docker compose up -d --build` from the cloned repository and open port 5188. Sync your fork on GitHub to receive upstream updates; Pages automatically deploys changes to `main`. See [full English deployment instructions](README.en.md#cloudflare-pages-deployment).
+This fork supports Cloudflare Pages with Workers KV, a conventional VPS with Nginx, and Docker Compose. For Pages, create a KV namespace, import your fork in the Cloudflare Dashboard, choose Vite with its default `npm run build` and `dist`, and select `main` as the production branch. The Pages build automatically bundles media and emits a self-contained `dist/_worker.js`. Bind the namespace as `ATLAS_KV` under Settings → Bindings and redeploy. No API credentials are required. Builds regenerate media packs, while stable KV keys and expiration prevent obsolete packs from accumulating. On a VPS, use `npm ci` and `npm run build`, then serve `dist/` via the supplied Nginx configuration. For Docker, run `docker compose up -d --build` from the cloned repository and open port 5188. Sync your fork on GitHub to receive upstream updates; Pages automatically deploys changes to `main`. See [full English deployment instructions](README.en.md#cloudflare-pages-deployment).
 
 ## 产品预览
 

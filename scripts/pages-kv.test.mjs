@@ -9,6 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { packMedia, preparePages } from "./pages-kv.mjs";
 import { serveMedia } from "./pages-media-response.mjs";
@@ -203,7 +204,6 @@ test("Pages output retains the dataset and removes original media after packing"
   try {
     const dist = join(root, "dist");
     const atlas = join(dist, "atlas");
-    const generated = join(root, "generated");
     await writeFixtures(atlas, {
       ...fixtures,
       "entries/0.json": "{}",
@@ -215,14 +215,11 @@ test("Pages output retains the dataset and removes original media after packing"
       join(atlas, "img/word.webp"),
       Buffer.alloc(16 * 1024 * 1024 + 1),
     );
-    await assert.rejects(
-      preparePages(dist, generated),
-      /Unexpected media file size/,
-    );
+    await assert.rejects(preparePages(dist), /Unexpected media file size/);
     await access(join(atlas, "img/word.webp"));
     await writeFile(join(atlas, "img/word.webp"), fixtures["img/word.webp"]);
 
-    const result = await preparePages(dist, generated);
+    const result = await preparePages(dist);
     assert.equal(Object.keys(result.entries).length, 3);
     await assert.rejects(access(join(atlas, "img")), { code: "ENOENT" });
     await access(join(atlas, "index.json"));
@@ -240,10 +237,39 @@ test("Pages output retains the dataset and removes original media after packing"
       await readFile(join(dist, "sw.js"), "utf8"),
       /atlas-pages-[a-f0-9]{16}/,
     );
-    const index = await readFile(join(generated, "media-index.mjs"), "utf8");
-    assert.match(index, /audio\/uk\/word.mp3/);
-    assert.match(index, /export const packSizes/);
-    assert.match(index, /export const packKeys/);
+    // Exercise the exact self-contained Pages deployment artifact, without
+    // a generated source file or a /functions directory at deployment time.
+    await writeFile(join(root, "package.json"), '{"type":"module"}');
+    const { default: worker } = await import(
+      pathToFileURL(join(dist, "_worker.js")).href
+    );
+    const env = {
+      ASSETS: {
+        async fetch(input) {
+          const url = new URL(input instanceof Request ? input.url : input);
+          return new Response(
+            await readFile(join(dist, url.pathname.slice(1))),
+          );
+        },
+      },
+    };
+    const context = { waitUntil() {} };
+    const audio = await worker.fetch(
+      new Request("https://example.test/atlas/audio/uk/word.mp3", {
+        headers: { Range: "bytes=0-4" },
+      }),
+      env,
+      context,
+    );
+    assert.equal(audio.status, 206);
+    assert.equal(await audio.text(), "audio");
+    assert.equal(audio.headers.get("X-Atlas-Media-Source"), "pages");
+    const dataset = await worker.fetch(
+      new Request("https://example.test/atlas/index.json"),
+      env,
+      context,
+    );
+    assert.equal(await dataset.text(), "{}");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

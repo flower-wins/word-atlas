@@ -58,22 +58,22 @@ This fork ([flower-wins/word-atlas](https://github.com/flower-wins/word-atlas)) 
 | Project name | `word-atlas` or another available name |
 | Production branch | `main` |
 | Framework preset | Vite |
-| Build command | `npm run build:pages` |
+| Build command | `npm run build` (Vite default) |
 | Build output directory | `dist` |
 | Root directory | Leave blank |
 
-4. Save and deploy. No required environment variables. Node.js 22 is selected by `.node-version`. Enter both the build command and output directory.
+4. Choose the Vite preset and keep its default `npm run build` and `dist` settings. Cloudflare Pages automatically provides `CF_PAGES=1`, which enables media packing and generation of a self-contained `dist/_worker.js`. No environment variables need to be set manually. Node.js 22 is selected by `.node-version`. Save and deploy.
 5. Under **Settings → Build → Branch control**, enable automatic production deployments from `main`.
 6. Under **Settings → Bindings → Add → KV namespace** in the production environment, set the variable name to `ATLAS_KV` and select your namespace. Save and redeploy the latest production commit. Use the Pages URL shown on the Dashboard, or add a custom domain under **Custom domains**.
 
-The build validates the dataset and groups media by filename hash into 512 stable groups, splitting any groups into packs at most 16 MiB each. Pages assets use content-addressed paths; KV uses stable group keys and pack-version metadata. When media changes, the affected KV keys are replaced on demand, so each deployment does not accumulate an entire obsolete copy. Unused overflow keys expire 30 days after their last write. A KV miss, stale value, missing binding or quota error falls back to the current deployment's Pages pack. Preview builds do not write to the shared KV namespace. Media retains its original URL and byte-range support.
+The default Pages build validates the dataset and groups media by filename hash into 512 stable groups, splitting any groups into packs at most 16 MiB each. It emits a self-contained Pages worker in `dist/_worker.js`; there is no separate generated index to resolve during deployment. The explicit `npm run build:pages` command remains supported. Pages assets use content-addressed paths; KV uses stable group keys and pack-version metadata. When media changes, the affected KV keys are replaced on demand, so each deployment does not accumulate an entire obsolete copy. Unused overflow keys expire 30 days after their last write. A KV miss, stale value, missing binding or quota error falls back to the current deployment's Pages pack. Preview builds do not write to the shared KV namespace. Media retains its original URL and byte-range support.
 
 ### Verification and troubleshooting
 
 - Open the Pages URL shown in the Dashboard and verify the word `abandon`, its illustration, UK and US audio, and learning exercises.
 - Check `/atlas/index.json`, `/atlas/img/abandon.webp`, and `/atlas/audio/uk/abandon.mp3` directly.
 - A media GET response includes `X-Atlas-Media-Source: pages` or `kv`. An empty namespace immediately after deployment is expected. Opening word cards progressively populates it; worldwide KV propagation can take a short time.
-- If the media index is missing or the build exceeds Pages' file limit, check that the build command is `npm run build:pages` and the output directory is `dist`.
+- If the log reports `No build command specified`, use the Vite preset and confirm `npm run build` with output directory `dist`. A successful build logs `Pages media:`. If `media-index.mjs` is still missing, verify that the deployment uses the latest commit, since older versions depended on a separate generated file.
 - If media continually falls back to Pages, check the production `ATLAS_KV` binding and the namespace's quota, then redeploy after any binding changes. Export learning progress before changing domain names.
 
 References: [Pages Git integration](https://developers.cloudflare.com/pages/get-started/git-integration/), [KV limits](https://developers.cloudflare.com/kv/platform/limits/), [Pages KV bindings](https://developers.cloudflare.com/pages/functions/bindings/#kv-namespaces).
